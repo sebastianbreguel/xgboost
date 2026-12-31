@@ -7,7 +7,10 @@
 #include <xgboost/data.h>                // for ExtMemConfig
 #include <xgboost/host_device_vector.h>  // for HostDeviceVector
 
-#include <memory>  // for shared_ptr
+#include <algorithm>  // for min, upper_bound
+#include <cmath>      // for nextafter
+#include <limits>     // for numeric_limits
+#include <memory>     // for shared_ptr
 #include <string>
 #include <vector>
 
@@ -119,6 +122,33 @@ TEST(ParallelGHistBuilder, ReduceHist) {
     for (size_t i = 0; i < kBins; ++i) {
       ASSERT_EQ(kValue * kTasksPerNode, collection[inode][i].GetGrad());
       ASSERT_EQ(kValue * kTasksPerNode, collection[inode][i].GetHess());
+    }
+  }
+}
+
+TEST(HistUtil, SearchBin) {
+  // Feature i has i + 1 cuts.
+  bst_feature_t constexpr kCols = 20;
+  HistogramCuts cuts{kCols};
+  auto& ptrs = cuts.cut_ptrs_.HostVector();
+  auto& values = cuts.cut_values_.HostVector();
+  for (bst_feature_t fidx = 0; fidx < kCols; ++fidx) {
+    for (bst_feature_t i = 0; i <= fidx; ++i) {
+      values.push_back(static_cast<float>(i) - 5.0f);
+    }
+    ptrs[fidx + 1] = values.size();
+  }
+
+  auto inf = std::numeric_limits<float>::infinity();
+  for (bst_feature_t fidx = 0; fidx < kCols; ++fidx) {
+    auto beg = values.cbegin() + ptrs[fidx];
+    auto end = values.cbegin() + ptrs[fidx + 1];
+    for (auto it = beg; it != end; ++it) {
+      for (auto v : {std::nextafter(*it, -inf), *it, std::nextafter(*it, inf)}) {
+        // Values past the last cut belong to the last bin.
+        auto expected = std::min(std::upper_bound(beg, end, v), end - 1) - values.cbegin();
+        ASSERT_EQ(cuts.SearchBin(v, fidx), expected) << "feature=" << fidx << ", value=" << v;
+      }
     }
   }
 }

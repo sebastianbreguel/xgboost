@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>    // for nextafter
+#include <cstddef>  // for size_t
 #include <cstdint>  // for uint32_t
 #include <limits>
 #include <map>
@@ -110,12 +111,18 @@ class HistogramCuts {
   [[nodiscard]] bst_bin_t SearchBin(float value, bst_feature_t column_id,
                                     std::vector<uint32_t> const& ptrs,
                                     std::vector<float> const& values) const {
-    auto end = ptrs[column_id + 1];
     auto beg = ptrs[column_id];
-    auto it = std::upper_bound(values.cbegin() + beg, values.cbegin() + end, value);
-    auto idx = static_cast<bst_bin_t>(it - values.cbegin());
-    idx -= !!(idx == static_cast<bst_bin_t>(end));
-    return idx;
+    // The last bin takes every remaining value, no need to compare with its cut.
+    std::size_t n = ptrs[column_id + 1] - beg - 1;
+    auto const* it = values.data() + beg;
+    // `std::upper_bound`, written so that the compiler can use a conditional move. The CPU can't
+    // predict a branch here since it depends on the data.
+    while (n > 0) {
+      auto const* next = it + (n - n / 2);
+      it = value < next[-1] ? it : next;
+      n /= 2;
+    }
+    return static_cast<bst_bin_t>(it - values.data());
   }
 
   [[nodiscard]] bst_bin_t SearchBin(float value, bst_feature_t column_id) const {
